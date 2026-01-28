@@ -1,0 +1,531 @@
+{
+  "name": "Country Holidays Interview Task",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "future-country-holidays",
+        "authentication": "basicAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -272,
+        0
+      ],
+      "id": "064d19d6-b807-4cd6-9be5-1685b1663fd5",
+      "name": "Webhook",
+      "webhookId": "fc8e13e4-33d3-4a05-9aaf-80d555c55ce7",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "r7WLnR2WOm1zt5fU",
+          "name": "Credentials"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst q = input.query ?? {};\n\nfunction errorOut(statusCode, message) {\n  return [{ json: { statusCode, error: message } }];\n}\n\nfunction isValidISODate(dateStr) {\n  // Must be YYYY-MM-DD and a real calendar date\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dateStr)) return false;\n  const [y, m, d] = dateStr.split(\"-\").map((n) => Number(n));\n  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;\n\n  const dt = new Date(Date.UTC(y, m - 1, d));\n  return (\n    dt.getUTCFullYear() === y &&\n    dt.getUTCMonth() === m - 1 &&\n    dt.getUTCDate() === d\n  );\n}\n\n// Required params:\nconst countryNameRaw = q.country_name;\nconst afterDate = q.after_date;\n\nif (!countryNameRaw || typeof countryNameRaw !== \"string\" || !countryNameRaw.trim()) {\n  return errorOut(400, \"Missing required parameter: country_name\");\n}\nif (!afterDate || typeof afterDate !== \"string\") {\n  return errorOut(400, \"Missing required parameter: after_date\");\n}\nif (!isValidISODate(afterDate)) {\n  return errorOut(400, \"Invalid after_date. Expected format YYYY-MM-DD.\");\n}\n\n// check for current year (=after_date)\nconst currentYear = new Date().getFullYear();\nconst afterYear = Number(afterDate.slice(0, 4));\nif (afterYear !== currentYear) {\n  return errorOut(400, `after_date must be in the current year (${currentYear}).`);\n}\n\n// Formatter validation\nconst formatterRaw = q.formatter;\nconst formatterKey =\n  formatterRaw === undefined || formatterRaw === null || formatterRaw === \"\"\n    ? null\n    : String(formatterRaw);\n\nconst supportedFormatters = new Set([null, \"alternating_case_formatter\"]);\n\nif (!supportedFormatters.has(formatterKey)) {\n  return errorOut(400, \"Unsupported formatter.\");\n}\n\n// Normalized output \nreturn [\n  {\n    json: {\n      country_name: countryNameRaw.trim(),\n      after_date: afterDate,\n      formatter: formatterKey,\n      year: currentYear,\n    },\n  },\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        0
+      ],
+      "id": "d17498f5-1afc-4429-adc8-96b8314ec59e",
+      "name": "Code: Validate & Normalize"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "86467ac0-8e37-44a5-bdc1-98f35da9f066",
+              "leftValue": "={{$json.error}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        128,
+        0
+      ],
+      "id": "a83645df-7fc7-48a6-be5b-5bfc4939d005",
+      "name": "Error check"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"error\": \"{{ $json.error }}\"\n} ",
+        "options": {
+          "responseCode": "={{$json.statusCode}}"
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        352,
+        -176
+      ],
+      "id": "f9b0c8e3-2150-4be4-acaa-4c08089fb13b",
+      "name": "Respond to Webhook on Error"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2336,
+        320
+      ],
+      "id": "c223a46b-3110-4fbb-a716-5096a50bf2c7",
+      "name": "Respond to Webhook on OK"
+    },
+    {
+      "parameters": {
+        "url": "https://date.nager.at/api/v3/AvailableCountries",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        480,
+        240
+      ],
+      "id": "6ba2e427-9e25-4245-9470-8874d0767ff9",
+      "name": "GET Available Countries",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Input 1: validated request\nconst req = $node[\"Code: Validate & Normalize\"].json;\n\n// Input 2: all countries as items converted to a normal array\nconst countries = $input.all().map(i => i.json);\n\nfunction errorOut(statusCode, message) {\n  return [{ json: { statusCode, error: message } }];\n}\n\nconst wanted = req.country_name.trim().toLowerCase();\n\nconst match = countries.find(c =>\n  String(c.name).trim().toLowerCase() === wanted\n);\n\n// Return error if countrycode is not matching\nif (!match?.countryCode) {\n  return errorOut(400, \"Invalid country_name. Please provide a valid country name.\");\n}\n\nreturn [{\n  json: {\n    ...req,\n    country_code: match.countryCode,\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        912,
+        160
+      ],
+      "id": "606e4e01-291d-4166-b4cc-9606300e8061",
+      "name": "Resolve Country Code"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "54a5eb0e-e36b-4216-a351-12d51651240d",
+              "leftValue": "={{$json.error}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1152,
+        160
+      ],
+      "id": "038846b6-8039-4aa4-94cc-cd6f06d85207",
+      "name": "Error Check 2"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"error\": \"{{ $json.error }}\"\n} ",
+        "options": {
+          "responseCode": "={{$json.statusCode}}"
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1440,
+        -64
+      ],
+      "id": "35c7bde5-3f6d-4adc-aefb-96748e50f587",
+      "name": "Respond to Webhook on CountryCode Error"
+    },
+    {
+      "parameters": {
+        "url": "=https://date.nager.at/api/v3/PublicHolidays/{{$json.year}}/{{$json.country_code}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        1488,
+        352
+      ],
+      "id": "308ca863-b437-4880-acd0-0a3ba4a064bc",
+      "name": "GET Public Holidays",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $node[\"Code: Validate & Normalize\"].json;\nconst afterDate = req.after_date;\nconst formatterKey = req.formatter ?? null;\n\n// Alternate Formatter Implementation\nfunction alternatingCase(s) {\n  let out = \"\";\n  let upper = true;\n  for (const ch of String(s)) {\n    const isLetter = ch.toLowerCase() !== ch.toUpperCase();\n    if (!isLetter) { out += ch; continue; }\n    out += upper ? ch.toUpperCase() : ch.toLowerCase();\n    upper = !upper;\n  }\n  return out;\n}\n\nconst formatters = {\n  default: (s) => String(s),\n  alternating_case_formatter: alternatingCase,\n};\n\nconst fmt = formatterKey == null ? formatters.default : formatters[formatterKey];\n\nconst holidays = $input.all()\n  .map(i => i.json)\n  .filter(h => h?.date && h.date >= afterDate)\n  .sort((a, b) => String(a.date).localeCompare(String(b.date)))\n  .map(h => ({\n    date: h.date,\n    holiday_name: fmt(h.localName),\n  }));\n\nreturn [{ json: { holidays } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        320
+      ],
+      "id": "79411151-195f-4178-a9fb-d42ab457d71c",
+      "name": "Filter + Format + Shape"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  error: \"Upstream API request failed. Please try again later.\",\n  details: $json?.error?.message ?? $json?.message ?? \"Unknown error\"\n}) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        880,
+        -112
+      ],
+      "id": "4445209f-9fc0-4f8f-808d-7576ba4de601",
+      "name": "Respond to Webhook if Upstream API Error"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  error: \"Upstream API request failed. Please try again later.\",\n  details: $json?.error?.message ?? $json?.message ?? \"Unknown error\"\n}) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        688,
+        416
+      ],
+      "id": "151c6332-0ed3-41c6-85ac-aebdd277ad5a",
+      "name": "Respond to Webhook if Upstream API Error1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "d13e9d13-0d32-459c-a0ce-a660aeffb8f6",
+              "leftValue": "={{ $input.all().length }}",
+              "rightValue": "0",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        688,
+        144
+      ],
+      "id": "d52d51fe-5f02-42f9-a346-37f42ec5c005",
+      "name": "Empty Country Error Check"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "b8f78dd7-4568-4c32-a9fb-21bd1084ffa1",
+              "leftValue": "={{ $input.all().length }}",
+              "rightValue": "0",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1744,
+        160
+      ],
+      "id": "81219208-d51e-49b5-b2c9-681bcca945fd",
+      "name": "Empty Holiday Error Check"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  error: \"Upstream API request failed. Please try again later.\",\n  details: $json?.error?.message ?? $json?.message ?? \"Unknown error\"\n}) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1744,
+        512
+      ],
+      "id": "abfdbd8e-7816-45db-b21d-7a863bbfa8bf",
+      "name": "Respond to Webhook if Upstream API Error2"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  error: \"Upstream API request failed. Please try again later.\",\n  details: $json?.error?.message ?? $json?.message ?? \"Unknown error\"\n}) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1984,
+        -48
+      ],
+      "id": "c654fe26-6960-451e-b498-6c91c578b4cd",
+      "name": "Respond to Webhook if Upstream API Error3"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code: Validate & Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Validate & Normalize": {
+      "main": [
+        [
+          {
+            "node": "Error check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error check": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook on Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GET Available Countries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET Available Countries": {
+      "main": [
+        [
+          {
+            "node": "Empty Country Error Check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook if Upstream API Error1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Country Code": {
+      "main": [
+        [
+          {
+            "node": "Error Check 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Check 2": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook on CountryCode Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GET Public Holidays",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET Public Holidays": {
+      "main": [
+        [
+          {
+            "node": "Empty Holiday Error Check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook if Upstream API Error2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter + Format + Shape": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook on OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Empty Country Error Check": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook if Upstream API Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resolve Country Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Empty Holiday Error Check": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook if Upstream API Error3",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Filter + Format + Shape",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false,
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "executionTimeout": 60
+  },
+  "versionId": "24cfec90-6d3e-41d0-a194-05d594393960",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0c65f610eda6524652eca9b0f13b7d5e17e7e0e44fd5a1beb01c4f1d755cb176"
+  },
+  "id": "nkdfYhqJceNVjz6nnN0jX",
+  "tags": []
+}
